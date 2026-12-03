@@ -111,9 +111,10 @@ class ConsentViewModel: ObservableObject {
 
     /// - Parameter workflow: the workflow to present in. `nil` asks the shared
     ///   decision cascade (`WorkflowEngine`), which is what a startup presentation
-    ///   wants. Pass `.manualDisplay` explicitly when re-opening from a settings
-    ///   screen: the decision cascade answers "what is left to ask?", a different
-    ///   question from "the user asked to review their choices".
+    ///   wants — unless the decision says nothing is due, in which case the
+    ///   presentation can only be a re-opening and is treated as `.manualDisplay`
+    ///   (FRONT-1513, see `implicitReopen`). Passing `.manualDisplay` explicitly
+    ///   from a settings screen stays the clearest call.
     init(workflow: Workflow? = nil) {
         let cmpInstance = IosCMPManager.shared.get()
         self.cmp = cmpInstance
@@ -124,8 +125,9 @@ class ConsentViewModel: ObservableObject {
         // FRONT-1280 — posé AVANT la première construction de structure : les textes
         // du bandeau en dépendent (`isApplyWorkflow` choisit TEXT4 au lieu de TEXT3)
         // et `rebuildStructure()` ne se rejoue pas sur un tap de consentement.
-        self.workflowWasExplicit = workflow != nil
-        self.uiState.workflow = workflow ?? IosCMPApi.shared.getConsentDisplayDecision().workflow
+        let requested = workflow ?? (Self.implicitReopen() ? Workflow.manualDisplay : nil)
+        self.workflowWasExplicit = requested != nil
+        self.uiState.workflow = requested ?? IosCMPApi.shared.getConsentDisplayDecision().workflow
 
         // FRONT-1280 — the `cappingInDays` window restarts ONLY on a user-requested
         // re-open, never on an automatic display: on the web `updateLastPrompt()` is
@@ -943,24 +945,36 @@ class ConsentViewModel: ObservableObject {
     /// Nested rows of an expanded TCF stack.
     private func tcfStackNestedRows(snap: ConsentSnapshot, sd: ConsentStaticData, labels: StatusLabels, stack: SnapStack, stackRowId: String) -> [PurposeRowModel] {
         var items: [PurposeRowModel] = []
-        for pid in stack.purposes where pid != 1 {
-            guard sd.availablePurposeIds.contains(pid), let name = sd.tcfPurposeNameMap[pid] else { continue }
+        let content = stackContent(sd: sd, stack: stack)
+        for pid in content.tcfPurposeIds {
+            guard let name = sd.tcfPurposeNameMap[pid] else { continue }
             items.append(stackTcfPurposeRow(snap: snap, sd: sd, labels: labels, pid: pid, name: name, rowId: "\(stackRowId)_p_\(pid)"))
         }
-        items.append(contentsOf: stackSpecialFeatureRows(snap: snap, labels: labels, specialFeatures: stack.specialFeatures, stackRowId: stackRowId))
+        items.append(contentsOf: stackSpecialFeatureRows(snap: snap, labels: labels, specialFeatures: content.specialFeatureIds, stackRowId: stackRowId))
         return items
+    }
+
+    /// FRONT-1525, révision 3 — ce qu'une pile AFFICHE (miroir de `PurposeGroups.stackContent`) : ses
+    /// lignes imbriquées, et ce que le rangement en deux groupes lit. Une pile se classe comme elle se lit.
+    private func stackContent(sd: ConsentStaticData, stack: SnapStack) -> StackContentMirror {
+        PurposeGroupsMirror.stackContent(
+            tcfPurposeIds: stack.purposes, specialFeatureIds: stack.specialFeatures, sirdataPurposeIds: stack.extraPurposes,
+            listedTcfPurposeIds: sd.availablePurposeIds, listedSpecialFeatureIds: sd.availableSpecialFeatureIds,
+            listedSirdataPurposeIds: sd.availableSirdataPurposeIds
+        )
     }
 
     /// Nested rows of an expanded Sirdata stack: TCF purposes, then Sirdata
     /// extra purposes, then special features (mirrors the previous builder).
     private func sirdataStackNestedRows(snap: ConsentSnapshot, sd: ConsentStaticData, labels: StatusLabels, stack: SnapStack, stackRowId: String) -> [PurposeRowModel] {
         var items: [PurposeRowModel] = []
-        for pid in stack.purposes where pid != 1 {
-            guard sd.availablePurposeIds.contains(pid), let name = sd.tcfPurposeNameMap[pid] else { continue }
+        let content = stackContent(sd: sd, stack: stack)
+        for pid in content.tcfPurposeIds {
+            guard let name = sd.tcfPurposeNameMap[pid] else { continue }
             items.append(stackTcfPurposeRow(snap: snap, sd: sd, labels: labels, pid: pid, name: name, rowId: "\(stackRowId)_p_\(pid)"))
         }
-        for pid in stack.extraPurposes {
-            guard sd.availableSirdataPurposeIds.contains(pid), let name = sd.sirdataPurposeNameMap[pid] else { continue }
+        for pid in content.sirdataPurposeIds {
+            guard let name = sd.sirdataPurposeNameMap[pid] else { continue }
             let consentVendors = snap.sirdataVendors.filter { $0.extraPurposes.contains(pid) }
             let liVendors = snap.sirdataVendors.filter { $0.legIntExtraPurposes.contains(pid) }
             var summaries: [VendorSummary] = []
@@ -990,7 +1004,7 @@ class ConsentViewModel: ObservableObject {
                 liVendors: summaries.filter { $0.status == labels.li }
             ))
         }
-        items.append(contentsOf: stackSpecialFeatureRows(snap: snap, labels: labels, specialFeatures: stack.specialFeatures, stackRowId: stackRowId))
+        items.append(contentsOf: stackSpecialFeatureRows(snap: snap, labels: labels, specialFeatures: content.specialFeatureIds, stackRowId: stackRowId))
         return items
     }
 
@@ -1257,6 +1271,8 @@ class ConsentViewModel: ObservableObject {
         // type, so purpose 1, feature 1, special feature 1 and special purpose 1
         // all coexist and cross-list id tests are always wrong.
         if !isPurposeOne {
+            // Révision 4 (R4.1) — la note R, lue une fois ; seules les deux lignes du bloc la portent.
+            let rowInactiveNote = localize.getText(key: SupportActivitiesKey.supportRowInactive)
             for purpose in snap.purposes where purpose.id == 1 {
                 let pid = purpose.id
                 let vendorData = tcfPurposeVendorData(snap: snap, sd: sd, labels: labels, pid: pid)
@@ -1265,6 +1281,7 @@ class ConsentViewModel: ObservableObject {
                 let consentIntent: ConsentIntent = sd.purposeConsentIds.contains(pid)
                     ? .togglePurposeConsent(Int32(pid))
                     : .togglePurpose(Int32(pid))
+                model.supportHasPurpose1Row = true
                 model.supportRows.append(PurposeRowModel(
                     id: supportRowId(labelKey: "purpose\(pid)"),
                     name: purpose.name,
@@ -1279,7 +1296,8 @@ class ConsentViewModel: ObservableObject {
                     consentVendors: vendorData.consent,
                     liVendors: vendorData.li,
                     standardPurposeIsLI: snap.standardPurposes.first { Int($0.id) == pid }?.isLI == true,
-                    standardPurposeToggleIntent: .toggleStandardPurpose(Int32(pid))
+                    standardPurposeToggleIntent: .toggleStandardPurpose(Int32(pid)),
+                    inactiveNote: rowInactiveNote
                 ))
             }
             // Web parity: SF2 is skipped here when a displayed stack already
@@ -1291,6 +1309,7 @@ class ConsentViewModel: ObservableObject {
                 let sfId = sf.id
                 let sfVendors = tcfVendorSummaries(snap: snap, labels: labels,
                                                    purposeStatusKey: ToggleKey.specialFeatureStatus(sfId)) { $0.specialFeatures.contains(sfId) }
+                model.supportHasSpecialFeature2Row = true
                 model.supportRows.append(PurposeRowModel(
                     id: supportRowId(labelKey: "specialFeature\(sfId)"),
                     name: sf.name,
@@ -1299,7 +1318,8 @@ class ConsentViewModel: ObservableObject {
                     labelKey: "specialFeature\(sfId)",
                     consentToggleIntent: .toggleSpecialFeature(Int32(sfId)),
                     consentVendorCount: sfVendors.count,
-                    consentVendors: sfVendors
+                    consentVendors: sfVendors,
+                    inactiveNote: rowInactiveNote
                 ))
             }
         }
@@ -1335,9 +1355,107 @@ class ConsentViewModel: ObservableObject {
             // FRONT-1484 — la règle vit dans `commonMain`, la même qu'Android : le texte
             // standard des fonctionnalités, avec le deux-points de la langue.
             model.featuresStandardText = FeaturesStandardText.shared.introduction(localize: localize)
+            // FRONT-1525 — les textes du bas de l'écran, lus une fois avec la structure ; la règle
+            // est le miroir Swift de `SupportActivities` (cf. `SupportActivitiesMirror.swift`).
+            for key in [SupportActivitiesKey.ifConsent, SupportActivitiesKey.consented, SupportActivitiesKey.withdraw,
+                        SupportActivitiesKey.specialPurposesRegardless, SupportActivitiesKey.featuresAllRefused,
+                        SupportActivitiesKey.featuresActive, SupportActivitiesKey.featuresRejectAllHint,
+                        SupportActivitiesKey.otherProcessingTitle] {
+                model.supportTexts[key] = localize.getText(key: key)
+            }
+            model.specialFeaturesSecurityText = SupportActivitiesState.specialFeaturesSecurity(
+                template: localize.getText(key: SupportActivitiesKey.specialFeaturesSecurity),
+                specialPurposes: snap.specialPurposes,
+                specialFeatures: snap.specialFeatures
+            )
+            // Révision 4 (R4.3) — la liste qui suit C.
+            model.specialFeaturesSecurityNames = SupportActivitiesState.specialFeatureNames(snap.specialFeatures)
+            // Révision 2 (R2.1-4) — E1, ou rien quand l'écran secondaire n'aurait rien à montrer, ou pas de
+            // titre (révision 6, R6.3).
+            model.otherProcessingLinkText = SupportActivitiesState.otherProcessingLink(
+                label: localize.getText(key: SupportActivitiesKey.otherProcessingLink),
+                title: model.supportTexts[SupportActivitiesKey.otherProcessingTitle] ?? "",
+                hasSpecialPurposes: !model.specialPurposeRows.isEmpty,
+                hasFeatures: !model.featureRows.isEmpty,
+                specialFeaturesSecurityText: model.specialFeaturesSecurityText
+            )
+            // Révision 6 (R6.3) — E3, la phrase que suit le lien E1 : jamais sans lui, vide si elle est servie vide.
+            model.otherProcessingIntroText = SupportActivitiesState.otherProcessingIntro(
+                intro: localize.getText(key: SupportActivitiesKey.otherProcessingIntro),
+                link: model.otherProcessingLinkText
+            )
         }
 
+        // FRONT-1525, révision 3 (R3.3) — les deux groupes de l'écran des activités, quand leurs titres
+        // s'affichent ; sinon le modèle reste celui d'avant.
+        groupPurposeRows(&model, sd: sd)
+
         return model
+    }
+
+    /// FRONT-1525, révision 3 (R3.3) — range les lignes de l'écran des activités en deux groupes, « Sur
+    /// les sites et applications » puis « Sur d'autres canaux », quand leurs titres s'affichent
+    /// (`PurposeGroupsMirror.showsTitles`) ; sinon le modèle reste celui d'avant, à la ligne près. Vont
+    /// dans le groupe 2 les piles Sirdata et les finalités Sirdata affichées seules que la règle marque
+    /// « autres canaux » ; tout le reste est du groupe 1, et chaque groupe garde l'ordre d'avant.
+    private func groupPurposeRows(_ model: inout PurposesScreenModel, sd: ConsentStaticData) {
+        let snap = sd.snap
+        let marked = PurposeGroupsMirror.otherChannelsPurposeIds(sirdataPurposeIds: snap.sirdataPurposes.map { $0.id })
+        // Une pile se classe sur ce qu'elle affiche, et une pile qui n'affiche rien ne compte dans aucun
+        // groupe : elle se dessine encore, sans lignes imbriquées, là où le web ne la dessine pas.
+        var otherChannelsRowIds = Set<String>()
+        var emptyStackRowIds = Set<String>()
+        for stack in snap.sirdataStacks {
+            let content = stackContent(sd: sd, stack: stack)
+            if !content.isShown { emptyStackRowIds.insert("sd_stack_\(stack.id)") }
+            if PurposeGroupsMirror.isOtherChannelsStack(content, otherChannelsPurposeIds: marked) {
+                otherChannelsRowIds.insert("sd_stack_\(stack.id)")
+            }
+        }
+        for stack in snap.stacks where !stackContent(sd: sd, stack: stack).isShown {
+            emptyStackRowIds.insert("stack_\(stack.id)")
+        }
+        for purpose in snap.sirdataPurposes
+        where PurposeGroupsMirror.isOtherChannelsPurpose(purpose.id, otherChannelsPurposeIds: marked) {
+            otherChannelsRowIds.insert("sd_purpose_\(purpose.id)")
+        }
+        let otherStacks = model.stackRows.filter { otherChannelsRowIds.contains($0.id) }
+        let otherPurposes = model.freePurposeRows.filter { otherChannelsRowIds.contains($0.id) }
+        let sitesAndAppsTitle = localize.getText(key: PurposeGroupKey.sitesAndApps)
+        let otherChannelsTitle = localize.getText(key: PurposeGroupKey.otherChannels)
+        let otherChannelsNote = localize.getText(key: PurposeGroupKey.otherChannelsNote)
+        // Le groupe 1 : les finalités de l'éditeur (standard seulement, puisqu'une personnalisée retire
+        // les titres), les piles et les finalités seules hors du groupe 2, les fonctionnalités spéciales.
+        let sitesAndAppsStackRows = model.stackRows.filter {
+            !otherChannelsRowIds.contains($0.id) && !emptyStackRowIds.contains($0.id)
+        }
+        let sitesAndAppsRows = model.publisherPurposeRows.count + sitesAndAppsStackRows.count
+            + model.freePurposeRows.count - otherPurposes.count + model.specialFeatureRows.count
+        guard PurposeGroupsMirror.showsTitles(
+            sitesAndAppsRows: sitesAndAppsRows,
+            otherChannelsRows: otherStacks.count + otherPurposes.count,
+            showsCustomPurposes: !snap.customPurposes.isEmpty,
+            sitesAndAppsTitle: sitesAndAppsTitle,
+            otherChannelsTitle: otherChannelsTitle,
+            otherChannelsNote: otherChannelsNote
+        ) else { return }
+        model.stackRows = withLastDividerRemoved(model.stackRows.filter { !otherChannelsRowIds.contains($0.id) })
+        model.otherChannelsStackRows = withLastDividerRemoved(otherStacks)
+        model.freePurposeRows = model.freePurposeRows.filter { !otherChannelsRowIds.contains($0.id) }
+        model.otherChannelsPurposeRows = otherPurposes
+        model.showsGroupTitles = true
+        model.sitesAndAppsTitle = sitesAndAppsTitle
+        model.otherChannelsTitle = otherChannelsTitle
+        model.otherChannelsNote = otherChannelsNote
+    }
+
+    /// Each stack row draws a divider below it, except the last one of its list (`showDivider`).
+    private func withLastDividerRemoved(_ rows: [StackRowModel]) -> [StackRowModel] {
+        var rows = rows
+        for index in rows.indices {
+            rows[index].showDivider = index != rows.count - 1
+        }
+        return rows
     }
 
     // MARK: - Toggles Derivation (the ONLY per-tap computation)
@@ -1427,6 +1545,36 @@ class ConsentViewModel: ObservableObject {
         for sf in snap.specialFeatures where sf.id == 2 {
             t.consent[supportRowId(labelKey: "specialFeature\(sf.id)")] = computer.specialFeatureState(sf.id)
         }
+
+        // ─── FRONT-1525 : le bas de l'écran des activités ───────────────
+        // Miroir de `SupportActivities.display` : les lignes viennent de la structure, toujours
+        // bâtie avant ce passage, la sélection du calcul vif. Les ids atténués sont ceux que la
+        // structure émet (`supportRowId`, `featureRows`) ; seuls les textes d'une ligne le sont.
+        let purposesScreen = uiState.purposesScreen
+        let support = SupportActivitiesState.display(
+            hasPurpose1Row: purposesScreen.supportHasPurpose1Row,
+            hasSpecialFeature2Row: purposesScreen.supportHasSpecialFeature2Row,
+            hasFeatures: !purposesScreen.featureRows.isEmpty,
+            selection: computer.supportSelection
+        )
+        t.supportActivities = support
+        let purpose1RowId = supportRowId(labelKey: "purpose1")
+        let specialFeature2RowId = supportRowId(labelKey: "specialFeature2")
+        if support.purpose1Dimmed { t.dimmed.insert(purpose1RowId) }
+        if support.specialFeature2Dimmed { t.dimmed.insert(specialFeature2RowId) }
+        if support.featuresDimmed {
+            for row in purposesScreen.featureRows { t.dimmed.insert(row.id) }
+        }
+        // Révision 4 (R4.1) — la note R, et le texte de l'annonce : l'intitulé, puis les lignes que la règle
+        // nomme, dans l'ordre du bloc. La vue l'annonce quand il change, jamais au premier affichage.
+        if support.purpose1InactiveNote { t.inactiveNoteIds.insert(purpose1RowId) }
+        if support.specialFeature2InactiveNote { t.inactiveNoteIds.insert(specialFeature2RowId) }
+        let announcedRowIds: Set<String> = Set([support.purpose1Announced ? purpose1RowId : nil,
+                                                support.specialFeature2Announced ? specialFeature2RowId : nil].compactMap { $0 })
+        t.supportAnnouncement = SupportActivitiesState.announcement(
+            heading: purposesScreen.supportTexts[support.headingKey] ?? "",
+            rowNames: purposesScreen.supportRows.filter { announcedRowIds.contains($0.id) }.map { $0.name }
+        )
 
         // ─── Vendor acceptance labels (purposes-screen partner lists) ───
         for v in snap.vendors {
@@ -2226,7 +2374,11 @@ class ConsentViewModel: ObservableObject {
         let plan = applyRowPlan
         let consentLabel = localize.getText(key: LocaleKey.vendorsConsent.key)
         let liLabel = localize.getText(key: LocaleKey.vendorsLi.key)
-        let spAndFeaturesLabel = localize.getText(key: LocaleKey.vendorsSpecialPurposesAndFeatures.key)
+        // FRONT-1525 — B′ introduit les finalités spéciales du partenaire, le texte standard IAB ses
+        // fonctionnalités (la règle de FRONT-1484) ; elles vivaient mêlées sous
+        // `vendors.specialPurposesAndFeatures`, que le SDK ne lit plus.
+        let specialPurposesLabel = localize.getText(key: SupportActivitiesKey.vendorSpecialPurposesRegardless)
+        let featuresLabel = FeaturesStandardText.shared.introduction(localize: localize)
         let dataCategoriesLabel = localize.getText(key: LocaleKey.vendorsDataCategories.key)
         let nonTcfConsentLabel = localize.getText(key: LocaleKey.vendorsNonTcfConsent.key)
         let nonTcfLiLabel = localize.getText(key: LocaleKey.vendorsNonTcfLi.key)
@@ -2432,7 +2584,7 @@ class ConsentViewModel: ObservableObject {
             // `VendorPurpose` as a consent purpose. Each list is looked up in ITS
             // OWN type list — a special purpose 1, a feature 1 and a special
             // feature 1 coexist and are unrelated (cf. CLAUDE.md).
-            let spAndFeatures: VendorInfoSection? = {
+            let specialPurposesInfo: VendorInfoSection? = {
                 var items: [VendorInfoItem] = []
                 for spId in vendor.specialPurposes {
                     if let sp = snap.specialPurposes.first(where: { $0.id == spId }) {
@@ -2442,12 +2594,16 @@ class ConsentViewModel: ObservableObject {
                             retention: vendor.retentionSpecialPurposes[spId].flatMap { formatRetention($0) }))
                     }
                 }
+                return items.isEmpty ? nil : VendorInfoSection(label: specialPurposesLabel, items: items)
+            }()
+            let featuresInfo: VendorInfoSection? = {
+                var items: [VendorInfoItem] = []
                 for fId in vendor.features {
                     if let f = snap.features.first(where: { $0.id == fId }) {
                         items.append(VendorInfoItem(name: f.name, description: f.descriptionRaw))
                     }
                 }
-                return items.isEmpty ? nil : VendorInfoSection(label: spAndFeaturesLabel, items: items)
+                return items.isEmpty ? nil : VendorInfoSection(label: featuresLabel, items: items)
             }()
             let dataCategories: VendorInfoSection? = {
                 let items = vendor.dataDeclaration.compactMap { dcId -> VendorInfoItem? in
@@ -2460,7 +2616,8 @@ class ConsentViewModel: ObservableObject {
             return PartnerEntryData(
                 id: partnerId, name: vendor.name, policyUrl: vendor.policyUrl ?? "", isIabTcf: true,
                 consentSection: consent, liSection: li, nonTcConsentSection: nonTcConsent, nonTcLISection: nonTcLI,
-                specialPurposesSection: spAndFeatures, dataCategoriesSection: dataCategories,
+                specialPurposesSection: specialPurposesInfo, featuresSection: featuresInfo,
+                dataCategoriesSection: dataCategories,
                 storageDisclosure: buildStorageDisclosure(vendor),
                 spOnly: vendor.spOnly,
                 legIntClaimUrl: vendor.legIntClaim,
@@ -2725,6 +2882,25 @@ class ConsentViewModel: ObservableObject {
         shouldDismiss = true
     }
 
+    /// FRONT-1513 — is a presentation without a workflow a re-opening?
+    ///
+    /// The web shows its banner by itself only when the display decision calls for it
+    /// (`checkConsent`); any other opening goes through `displayUI()`, the re-opening
+    /// mode. So when the decision says nothing is due (a complete choice stored, capping,
+    /// GDPR not applicable), the host opening the banner can only be the user asking to
+    /// review their choices. Without this, `ConsentView(workflow: nil)` showed the
+    /// first-visit banner, whose « Continuer sans accepter » re-records the stored choice
+    /// instead of withdrawing it — the defect FRONT-1495 fixed in the React Native bridge,
+    /// which applies this same rule (`reopensWithoutBeingDue`) before presenting.
+    ///
+    /// Decided ONCE, at presentation, and then explicit — as the bridge does: the
+    /// adoption below only ever replaces a workflow nobody chose, and a re-opening stays
+    /// one. Synchronous on purpose: a stored choice is enough to answer, offline included.
+    /// `isInitialized()` guards the call, which would throw before `initialize()`.
+    private static func implicitReopen() -> Bool {
+        IosCMPApi.shared.isInitialized() && !IosCMPApi.shared.getConsentDisplayDecision().shouldDisplay
+    }
+
     /// Adopts the workflow the cascade decided, if nobody asked for one explicitly.
     ///
     /// Codex (P1): a host presenting the banner at startup may present it before the
@@ -2759,7 +2935,8 @@ class ConsentViewModel: ObservableObject {
     /// Records the manual-reopen prompt, once, when the banner actually appears.
     ///
     /// Called from `ConsentView.onAppear`. `.manualDisplay` never comes out of the
-    /// cascade, so the test means exactly "the host asked for a manual re-open"; the
+    /// cascade, so the test means exactly "a manual re-open": asked by the host, or
+    /// inferred because nothing was due (FRONT-1513, `implicitReopen`); the
     /// latch keeps a re-appearance (backgrounding, a sheet re-presented) from
     /// restarting the window a second time.
     ///

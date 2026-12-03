@@ -44,8 +44,11 @@ public struct ConsentView: View {
     ///   - initialScreen: screen to open once the CMP is loaded. nil = main banner.
     ///   - workflow: how to present the banner. nil (the default) asks the shared
     ///     decision cascade — a partially answered consent then opens in "apply
-    ///     choices" mode, which only asks about what is left to decide. Pass
-    ///     `.manualDisplay` when re-opening from a settings screen.
+    ///     choices" mode, which only asks about what is left to decide. When nothing
+    ///     is due (a complete choice stored), nil opens the re-opening mode, as the
+    ///     web does for any opening it did not decide itself (FRONT-1513). Pass
+    ///     `.manualDisplay` when re-opening from a settings screen to say so
+    ///     explicitly, whatever the decision.
     public init(
         onFinish: @escaping () -> Void,
         initialScreen: ConsentScreen? = nil,
@@ -358,11 +361,22 @@ private struct ConsentContentView: View {
 
     // MARK: - Actions
 
+    /// FRONT-1525, revision 5 — the details screens, those of the web's `Details.jsx`: their footer buttons
+    /// reject and accept everything, whatever the workflow. VENDORS_MISSING is left out, as on the web, which
+    /// keeps its own rules there. Mirror of Android's `ConsentActions.isDetailsScreen`.
+    private func isDetailsScreen(_ screen: ConsentScreen) -> Bool {
+        screen == ConsentScreen.purposes || screen == ConsentScreen.vendors
+    }
+
     private func acceptAll() {
         viewModel.reportUiClick(UserActionUi.accept)
         // T-V05: In VENDORS_MISSING, Accept selects only missing vendors (web parity)
-        // GAP-M06: In APPLY_CHOICES workflow, Accept also calls selectMissingVendors (web parity: MainApply.jsx)
-        if viewModel.uiState.currentScreen == .vendorsMissing || viewModel.uiState.workflow == .applyChoices {
+        // GAP-M06: In APPLY_CHOICES workflow, Accept also calls selectMissingVendors (web parity: MainApply.jsx),
+        // on the banner only: on a details screen "Accept all" accepts everything, workflow included, as the
+        // web's `Details.handleAccept` does (FRONT-1525, revision 5, see `rejectAll`).
+        let missingOnly = viewModel.uiState.currentScreen == .vendorsMissing
+            || (viewModel.uiState.workflow == .applyChoices && !isDetailsScreen(viewModel.uiState.currentScreen))
+        if missingOnly {
             viewModel.selectMissingVendors()
         } else {
             viewModel.selectAll(isSelected: true)
@@ -394,7 +408,14 @@ private struct ConsentContentView: View {
         // The web does the opposite: `MainApply.handleReject` calls
         // `onSave(..., true)`, and `ignoreUpdate` persists `persistedConsentData`,
         // i.e. the stored choice untouched (`store.js:434`).
-        if viewModel.uiState.workflow == .applyChoices {
+        //
+        // FRONT-1525, revision 5 — that exemption holds for the banner only (and for
+        // VENDORS_MISSING, below): on the details screens the button reads "Reject all", and it
+        // rejects everything, workflow included, as the web's `Details.handleReject` does
+        // (`selectAll(false)` then `REJECT`, outside VENDORS_MISSING). The purposes link of the
+        // "apply choices" banner leads to PURPOSES under APPLY_CHOICES: the previous choice was
+        // saved again there, where the user asked to reject everything.
+        if viewModel.uiState.workflow == .applyChoices && !isDetailsScreen(viewModel.uiState.currentScreen) {
             // Not merely skipping `selectAll(false)`: submission encodes the **live**
             // selections, so the button applied exactly the changes it promises to
             // discard (Codex, P1). Return to the stored choice first — what

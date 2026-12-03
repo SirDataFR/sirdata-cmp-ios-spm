@@ -71,6 +71,20 @@ extension EnvironmentValues {
     }
 }
 
+private struct CmpFrameTextColorKey: EnvironmentKey {
+    static let defaultValue: Color? = nil
+}
+
+extension EnvironmentValues {
+    /// FRONT-1525, revision 2 — the ONE colour of every text, chevron and icon of the greyed frame
+    /// that contains a view (`ResolvedTheme.frameText`), or nil outside a frame. Mirror of Android's
+    /// `LocalFrameTextColor`; toggles never read it, they keep the theme colours.
+    var cmpFrameTextColor: Color? {
+        get { self[CmpFrameTextColorKey.self] }
+        set { self[CmpFrameTextColorKey.self] = newValue }
+    }
+}
+
 // MARK: - Resolved theme
 
 /// Swift mirror of Android's `SirDataColors` + `CmpTheme` composition locals.
@@ -90,6 +104,22 @@ struct ResolvedTheme {
     let text: Color
     let border: Color
     let overlay: Color
+    /// FRONT-1525 — the DIMMED text colors of the purposes screen, at 4.5:1 at least on
+    /// `background` (RGAA 3.2): the row name (`text`), its description and partner counts (`text`
+    /// at 70 %) and its examples link (`main`). See `dimmed(_:opacity:over:)`.
+    let dimmedText: Color
+    let dimmedSecondaryText: Color
+    let dimmedMain: Color
+    /// FRONT-1525, revision 2 — the greyed frame of the purposes screens: its background, at about
+    /// 1.15:1 from `background` toward `title`, and the ONE colour of every text inside it, at 4.5:1
+    /// at least on it. nil when it cannot be computed: the screen then keeps the per-row dimming.
+    /// See `frame(background:title:text:)`.
+    let frameBackground: Color?
+    let frameText: Color?
+    /// FRONT-1525, revision 3 — the neutral outline of the "access to the device" block under A1, at
+    /// about 1.6:1 from `background` toward `title`, like the frame background but further. nil when it
+    /// cannot be computed: no outline. See `outline(background:title:)`.
+    let frameOutline: Color?
 
     // Layout / typography
     let cornerRadius: CGFloat
@@ -133,6 +163,13 @@ struct ResolvedTheme {
             setChoicesStyle = .button
             logoRaw = ""
             watermarkRaw = ""
+            dimmedText = ResolvedTheme.dimmed(text, over: background)
+            dimmedSecondaryText = ResolvedTheme.dimmed(text, opacity: ResolvedTheme.secondaryTextOpacity, over: background)
+            dimmedMain = ResolvedTheme.dimmed(main, over: background)
+            let defaultFrame = ResolvedTheme.frame(background: background, title: title, text: text)
+            frameBackground = defaultFrame?.background
+            frameText = defaultFrame?.text
+            frameOutline = ResolvedTheme.outline(background: background, title: title)
             return
         }
 
@@ -176,6 +213,13 @@ struct ResolvedTheme {
         noConsentButton = theme.noConsentButton
         noConsentButtonStyle = theme.noConsentButtonStyle
         setChoicesStyle = theme.setChoicesStyle
+        dimmedText = ResolvedTheme.dimmed(text, over: background)
+        dimmedSecondaryText = ResolvedTheme.dimmed(text, opacity: ResolvedTheme.secondaryTextOpacity, over: background)
+        dimmedMain = ResolvedTheme.dimmed(main, over: background)
+        let themeFrame = ResolvedTheme.frame(background: background, title: title, text: text)
+        frameBackground = themeFrame?.background
+        frameText = themeFrame?.text
+        frameOutline = ResolvedTheme.outline(background: background, title: title)
     }
 
     /// Decoded publisher logo (raster data URI) for the active mode, or nil.
@@ -204,6 +248,142 @@ struct ResolvedTheme {
             && d.logo.isEmpty
             && d.watermark.isEmpty
         return isDefault ? theme.lightMode : d
+    }
+
+    // MARK: - FRONT-1525 : dimmed text, 4.5:1 at least (mirrors TextContrast.dimmedArgb)
+
+    /// The opacity of the secondary texts of a row (description, partner counts).
+    static let secondaryTextOpacity = 0.7
+
+    /// The contrast the dimmed text aims at: the RGAA 3.2 threshold (4.5:1) plus a margin for the
+    /// 8-bit rounding, which moves the ratio by less than 0.04 (`TextContrast.DIMMED_RATIO`).
+    static let dimmedRatio = 4.6
+
+    /// Swift mirror of `TextContrast.dimmedArgb` (Kotlin, `shared/.../util/TextContrast.kt`, tested
+    /// there over the whole colour cube): `color` at `opacity`, composed on `background`, then mixed
+    /// with the background in LINEAR light down to `dimmedRatio`, rounded to 8 bits per channel. A
+    /// colour that does not reach that ratio is returned as drawn, unchanged: dimming it would take it
+    /// under the threshold. The background is taken as opaque. Written in Swift because the Swift of
+    /// the package never names a Kotlin symbol added in the same PR (FRONT-1274); keep the two in step.
+    static func dimmed(_ color: Color, opacity: Double = 1, over background: Color) -> Color {
+        let back = components(background)
+        return opaque(dimmedRgb(composed(color, opacity: opacity, over: back), over: back))
+    }
+
+    // MARK: - FRONT-1525, revision 2 : the greyed frame (mirrors TextContrast.frame)
+
+    /// The contrast between the frame and the window background (`TextContrast.FRAME_RATIO`).
+    static let frameRatio = 1.15
+
+    /// Swift mirror of `TextContrast.frame`: the background of the greyed frame and the ONE colour of
+    /// every text inside it, or nil when the frame background cannot be computed (the screen then
+    /// keeps the per-row dimming). Same inputs, same branches, same order as the Kotlin.
+    static func frame(background: Color, title: Color, text: Color) -> (background: Color, text: Color)? {
+        let back = components(background)
+        guard let frameRgb = towardTitleRgb(back, title: composed(title, over: back), ratio: frameRatio) else { return nil }
+        return (opaque(frameRgb), opaque(frameTextRgb(composed(text, over: frameRgb), frame: frameRgb)))
+    }
+
+    /// The contrast between the outline of the block under A1 and the window background
+    /// (`TextContrast.OUTLINE_RATIO`, revision 3).
+    static let outlineRatio = 1.6
+
+    /// Swift mirror of `TextContrast.outlineArgb` (revision 3): the outline of the "access to the
+    /// device" block under A1, computed like the frame background but down to `outlineRatio`; nil when
+    /// the title is too close to the background: no outline.
+    static func outline(background: Color, title: Color) -> Color? {
+        let back = components(background)
+        return towardTitleRgb(back, title: composed(title, over: back), ratio: outlineRatio).map(opaque)
+    }
+
+    /// Mirror of `TextContrast.towardTitle` (behind `frameBackgroundArgb` and `outlineArgb`): the
+    /// background moved toward the title colour, in linear light, down to `ratio`; nil when the title is
+    /// too close to the background.
+    private static func towardTitleRgb(_ back: Rgb, title: Rgb, ratio: Double) -> Rgb? {
+        let backLuminance = luminance(back)
+        let titleLuminance = luminance(title)
+        if contrast(titleLuminance, backLuminance) < ratio { return nil }
+        let target = targetLuminance(from: backLuminance, toward: titleLuminance, ratio: ratio)
+        let share = (target - backLuminance) / (titleLuminance - backLuminance)
+        return rounded(mixed(back, title, share: share))
+    }
+
+    /// Mirror of `TextContrast.frameTextArgb`: the text at `dimmedRatio` from the frame — moved toward
+    /// the frame when above it, away from it (to black on a light frame, to white on a dark one) when
+    /// below; black or white themselves when they cannot reach `dimmedRatio` (one of them always
+    /// reaches 4.58:1).
+    private static func frameTextRgb(_ text: Rgb, frame: Rgb) -> Rgb {
+        let textLuminance = luminance(text)
+        let frameLuminance = luminance(frame)
+        if contrast(textLuminance, frameLuminance) > dimmedRatio { return dimmedRgb(text, over: frame) }
+        let black: Rgb = (0, 0, 0)
+        let white: Rgb = (1, 1, 1)
+        let extreme = contrast(luminance(black), frameLuminance) >= contrast(luminance(white), frameLuminance) ? black : white
+        let extremeLuminance = luminance(extreme)
+        if contrast(extremeLuminance, frameLuminance) <= dimmedRatio { return extreme }
+        let target = targetLuminance(from: frameLuminance, toward: extremeLuminance, ratio: dimmedRatio)
+        let share = (target - textLuminance) / (extremeLuminance - textLuminance)
+        return rounded(mixed(text, extreme, share: share))
+    }
+
+    // MARK: - FRONT-1525 : WCAG 2.x arithmetic in linear light (mirrors TextContrast's private helpers)
+
+    private typealias Rgb = (r: Double, g: Double, b: Double)
+
+    /// The sRGB components of `color` at `opacity`, composed on `back` as the screen draws them.
+    private static func composed(_ color: Color, opacity: Double = 1, over back: Rgb) -> Rgb {
+        let c = color.rgbComponents()
+        let alpha = c.a * opacity
+        return (c.r * alpha + back.r * (1 - alpha), c.g * alpha + back.g * (1 - alpha), c.b * alpha + back.b * (1 - alpha))
+    }
+
+    /// The colour of an opaque background (its own opacity ignored, as in `TextContrast`).
+    private static func components(_ color: Color) -> Rgb {
+        let c = color.rgbComponents()
+        return (c.r, c.g, c.b)
+    }
+
+    /// Mirror of the body of `TextContrast.dimmedArgb`, on colours already composed and opaque.
+    private static func dimmedRgb(_ text: Rgb, over back: Rgb) -> Rgb {
+        let textLuminance = luminance(text)
+        let backLuminance = luminance(back)
+        guard contrast(textLuminance, backLuminance) > dimmedRatio else { return rounded(text) }
+        let target = targetLuminance(from: backLuminance, toward: textLuminance, ratio: dimmedRatio)
+        let share = (target - textLuminance) / (backLuminance - textLuminance)
+        return rounded(mixed(text, back, share: share))
+    }
+
+    private static func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+
+    private static func encoded(_ c: Double) -> Double { c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055 }
+
+    private static func luminance(_ c: Rgb) -> Double {
+        0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+    }
+
+    private static func contrast(_ first: Double, _ second: Double) -> Double {
+        (max(first, second) + 0.05) / (min(first, second) + 0.05)
+    }
+
+    /// The luminance at `ratio` from `from`, on the side of `toward` (`TextContrast.targetLuminance`).
+    private static func targetLuminance(from: Double, toward: Double, ratio: Double) -> Double {
+        toward > from ? ratio * (from + 0.05) - 0.05 : (from + 0.05) / ratio - 0.05
+    }
+
+    /// `from` mixed with `to` for the share `share`, channel by channel, in linear light.
+    private static func mixed(_ from: Rgb, _ to: Rgb, share: Double) -> Rgb {
+        func mix(_ a: Double, _ b: Double) -> Double { encoded(linear(a) + share * (linear(b) - linear(a))) }
+        return (mix(from.r, to.r), mix(from.g, to.g), mix(from.b, to.b))
+    }
+
+    /// Each channel rounded to 8 bits: the colour the screen draws (`Rgb.toArgb` in Kotlin).
+    private static func rounded(_ c: Rgb) -> Rgb {
+        func byte(_ x: Double) -> Double { (min(max(x, 0), 1) * 255).rounded() / 255 }
+        return (byte(c.r), byte(c.g), byte(c.b))
+    }
+
+    private static func opaque(_ c: Rgb) -> Color {
+        Color(.sRGB, red: c.r, green: c.g, blue: c.b, opacity: 1)
     }
 
     // MARK: - WCAG contrast (mirrors SirDataColors.contrastOn)

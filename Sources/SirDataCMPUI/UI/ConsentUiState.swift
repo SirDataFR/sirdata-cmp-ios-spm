@@ -261,7 +261,11 @@ struct PartnerEntryData: Identifiable {
     let liSection: VendorPurposeSectionData?
     let nonTcConsentSection: VendorPurposeSectionData?
     let nonTcLISection: VendorPurposeSectionData?
+    /// FRONT-1525 — B′ then the partner's special purposes, or nil.
     let specialPurposesSection: VendorInfoSection?
+    /// FRONT-1525 — the IAB standard text then the partner's features, or nil. Defaulted, so the
+    /// call sites of partners without features (Sirdata, Google, custom) need not name it.
+    var featuresSection: VendorInfoSection? = nil
     let dataCategoriesSection: VendorInfoSection?
     let storageDisclosure: VendorStorageDisclosure?
     var spOnly: Bool = false

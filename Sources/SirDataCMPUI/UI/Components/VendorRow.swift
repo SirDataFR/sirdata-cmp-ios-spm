@@ -21,8 +21,9 @@ struct VendorStorageDisclosure {
 }
 
 /// T-V03: Read-only info section inside a partner's expanded detail.
-/// Used for Special Purposes & Features and Data Categories.
-/// No toggle — just a label and items.
+/// Used for Special Purposes, Features (two sections since FRONT-1525) and Data Categories.
+/// No toggle — just a label and items. An empty label is not drawn: the IAB standard text of
+/// the features is empty while the API does not serve it.
 ///
 /// Web parity (`IabTcfVendor.jsx`): these lines are the SAME `VendorPurpose`
 /// component as the consent/LI purposes — name, description revealed on tap —
@@ -116,8 +117,13 @@ struct VendorRow: View {
                     if let liSection = entry.liSection {
                         channelSection(liSection, sectionKey: "li")
                     }
+                    // FRONT-1525 : B′ et les finalités spéciales, puis le texte standard IAB et
+                    // les fonctionnalités, jadis mêlés sous `vendors.specialPurposesAndFeatures`.
                     if let specialPurposesSection = entry.specialPurposesSection {
                         infoSection(specialPurposesSection, sectionKey: "spf")
+                    }
+                    if let featuresSection = entry.featuresSection {
+                        infoSection(featuresSection, sectionKey: "f")
                     }
                     if let dataCategoriesSection = entry.dataCategoriesSection {
                         infoSection(dataCategoriesSection, sectionKey: "dc")
@@ -252,10 +258,12 @@ struct VendorRow: View {
     @ViewBuilder
     private func infoSection(_ section: VendorInfoSection, sectionKey: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(section.label)
-                .font(.subheadline)
-                .foregroundColor(theme.text)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if !section.label.isEmpty {
+                Text(section.label)
+                    .font(.subheadline)
+                    .foregroundColor(theme.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if !section.items.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(section.items.enumerated()), id: \.offset) { index, item in

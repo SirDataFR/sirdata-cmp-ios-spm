@@ -50,8 +50,8 @@ let package = Package(
     targets: [
         .binaryTarget(
             name: "SirDataCMP",
-            url: "https://github.com/SirDataFR/sirdata-cmp-ios-spm/releases/download/2.1.0/SirDataCMP-2.1.0.xcframework.zip",
-            checksum: "65b5ce4ee7beeda5759f31a02f0a66877b2dfbac91bcc0a087cc1197d9971b15"
+            url: "https://github.com/SirDataFR/sirdata-cmp-ios-spm/releases/download/2.2.0/SirDataCMP-2.2.0.xcframework.zip",
+            checksum: "c0f1ccdd3db178ed771f6cc9ab5a8f45c1ee8e09c92e57c6394dfbe85602a42b"
         ),
         .target(
             name: "SirDataCMPUI",

@@ -8,6 +8,17 @@ import SwiftUI
 /// - interactions are emitted as `ConsentIntent`s through `send`.
 /// A row without `toggleIntent` is informational (support section, special
 /// purposes, features). Mirrors Android's `PurposeRow`.
+///
+/// FRONT-1525 — a row whose id is in `toggles.dimmed` has its TEXTS dimmed (name, description,
+/// examples link, partner counts), at 4.5:1 at least (`ResolvedTheme.dimmed*`). Never its
+/// toggles: the row stays expandable and its choices stay possible. Inside a greyed frame
+/// (revision 2, `cmpFrameTextColor`), ALL its texts and chevrons take the frame's one colour,
+/// dimmed or not; its toggles keep theirs.
+///
+/// FRONT-1525, revision 4 (R4.1) — a row whose id is in `toggles.inactiveNoteIds` shows its note R
+/// (`model.inactiveNote`) just under its name, so even when collapsed: running text at the size of the
+/// description, dimmed like the name, outside the combined expand element so that VoiceOver reads it on
+/// its own, after the name.
 struct PurposeRow: View {
     let model: PurposeRowModel
     let toggles: TogglesState
@@ -18,8 +29,13 @@ struct PurposeRow: View {
 
     @State private var showIllustration = false
     @Environment(\.cmpResolvedTheme) private var theme
+    /// FRONT-1525, revision 2 — the colour of the greyed frame containing this row, if any.
+    @Environment(\.cmpFrameTextColor) private var frameText
 
     private var isExpanded: Bool { expandedIds.contains(model.id) }
+    private var isDimmed: Bool { toggles.dimmed.contains(model.id) }
+    /// R4.1 — the note R, or an empty string: not on this row, or not served.
+    private var inactiveNote: String { toggles.inactiveNoteIds.contains(model.id) ? model.inactiveNote : "" }
     private var consentToggleState: String {
         model.consentToggleIntent != nil ? (toggles.consent[model.id] ?? "") : ""
     }
@@ -37,10 +53,10 @@ struct PurposeRow: View {
                 HStack(spacing: 4) {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(.caption2)
-                        .foregroundColor(theme.text.opacity(0.5))
+                        .foregroundColor(frameText ?? theme.text.opacity(0.5))
                     Text(model.name)
                         .font(.body.weight(.medium))
-                        .foregroundColor(theme.text)
+                        .foregroundColor(frameText ?? (isDimmed ? theme.dimmedText : theme.text))
                         .lineLimit(isExpanded ? nil : 2)
                 }
                 .contentShape(Rectangle())
@@ -60,6 +76,17 @@ struct PurposeRow: View {
                 }
             }
 
+            // R4.1 — the description's font, as on the web where the note inherits the row's size; closer
+            // to its name than to what follows it.
+            if !inactiveNote.isEmpty {
+                Text(inactiveNote)
+                    .font(.subheadline)
+                    .foregroundColor(frameText ?? (isDimmed ? theme.dimmedText : theme.text))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 4)
+                    .padding(.bottom, 6)
+            }
+
             if isExpanded {
                 expandedContent
                     .accessibilityElement(children: .contain)
@@ -73,17 +100,21 @@ struct PurposeRow: View {
         .padding(.vertical, 8)
     }
 
+    private var descriptionColor: Color {
+        frameText ?? (isDimmed ? theme.dimmedSecondaryText : theme.text.opacity(0.7))
+    }
+
     private var expandedContent: some View {
                 VStack(alignment: .leading, spacing: 6) {
                     if #available(iOS 15, *), let attr = model.description.htmlToAttributedString {
                         Text(attr)
                             .font(.subheadline)
-                            .foregroundColor(theme.text.opacity(0.7))
+                            .foregroundColor(descriptionColor)
                             .padding(.top, 4)
                     } else {
                         Text(model.description.strippedMarkup)
                             .font(.subheadline)
-                            .foregroundColor(theme.text.opacity(0.7))
+                            .foregroundColor(descriptionColor)
                             .padding(.top, 4)
                     }
 
@@ -96,7 +127,7 @@ struct PurposeRow: View {
                             Text(localizeText?("examples") ?? "Examples")
                                 .font(.caption)
                                 .underline()
-                                .foregroundColor(theme.main)
+                                .foregroundColor(frameText ?? (isDimmed ? theme.dimmedMain : theme.main))
                         }
                         .sheet(isPresented: $showIllustration) {
                             IllustrationPopup(
@@ -117,7 +148,7 @@ struct PurposeRow: View {
                         HStack(alignment: .center, spacing: 8) {
                             Text(localizeText(model.standardPurposeIsLI ? "purposes.publisherLegitimateInterest" : "purposes.publisherConsent"))
                                 .font(.caption)
-                                .foregroundColor(theme.text.opacity(0.7))
+                                .foregroundColor(frameText ?? theme.text.opacity(0.7))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             if showStdToggle, let stdIntent = model.standardPurposeToggleIntent {
                                 ConsentToggle(state: toggles.standard[model.id] ?? ToggleState.off,
@@ -140,7 +171,7 @@ struct PurposeRow: View {
                     if !model.legalBasisLabel.isEmpty {
                         Text(model.legalBasisLabel)
                             .font(.caption2)
-                            .foregroundColor(theme.text.opacity(0.7))
+                            .foregroundColor(frameText ?? theme.text.opacity(0.7))
                             .padding(.top, 8)
                     }
 
@@ -162,7 +193,8 @@ struct PurposeRow: View {
                             liToggleIntent: showLIToggle ? model.liToggleIntent : nil,
                             baseId: model.id,
                             expandedIds: expandedIds,
-                            send: send
+                            send: send,
+                            dimmed: isDimmed
                         )
                         .padding(.top, 4)
                     }

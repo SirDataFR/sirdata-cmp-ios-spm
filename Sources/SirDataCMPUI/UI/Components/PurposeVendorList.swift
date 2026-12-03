@@ -40,7 +40,14 @@ struct PurposeVendorList: View {
     let baseId: String
     let expandedIds: Set<String>
     let send: (ConsentIntent) -> Void
+    /// FRONT-1525 — the count lines are dimmed with the row that carries them; never their toggles.
+    var dimmed: Bool = false
     @Environment(\.cmpResolvedTheme) private var theme
+    /// FRONT-1525, revision 2 — inside a greyed frame, every text, chevron and badge of the list takes
+    /// the frame's one colour; the toggles keep theirs.
+    @Environment(\.cmpFrameTextColor) private var frameText
+
+    private var countColor: Color { frameText ?? (dimmed ? theme.dimmedSecondaryText : theme.text.opacity(0.7)) }
 
     private var resolvedConsentCount: Int { consentVendorCount ?? consentVendors.count }
     private var resolvedLICount: Int { liVendorCount ?? liVendors.count }
@@ -131,10 +138,10 @@ struct PurposeVendorList: View {
                 HStack(spacing: 4) {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(.caption2)
-                        .foregroundColor(theme.text.opacity(0.6))
+                        .foregroundColor(frameText ?? theme.text.opacity(0.6))
                     Text(label)
                         .font(.caption)
-                        .foregroundColor(theme.text.opacity(0.7))
+                        .foregroundColor(countColor)
                 }
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -144,7 +151,7 @@ struct PurposeVendorList: View {
             } else {
                 Text(label)
                     .font(.caption)
-                    .foregroundColor(theme.text.opacity(0.7))
+                    .foregroundColor(countColor)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if !toggleState.isEmpty, let toggleIntent {
@@ -170,13 +177,13 @@ struct PurposeVendorList: View {
                     Text(vendor.name)
                         .font(.caption2)
                         .underline()
-                        .foregroundColor(theme.main)
+                        .foregroundColor(frameText ?? theme.main)
                         .lineLimit(1)
                 }
             } else {
                 Text(vendor.name)
                     .font(.caption2)
-                    .foregroundColor(theme.text.opacity(0.6))
+                    .foregroundColor(frameText ?? theme.text.opacity(0.6))
                     .lineLimit(1)
             }
             // GAP-P19: acceptance status text (web parity: PurposeVendors.jsx
@@ -184,15 +191,16 @@ struct PurposeVendorList: View {
             if let stateKey = vendor.stateKey, let acceptanceStatus = toggles.acceptance[stateKey] {
                 Text(acceptanceStatus)
                     .font(.caption2)
-                    .foregroundColor(theme.text.opacity(0.5))
+                    .foregroundColor(frameText ?? theme.text.opacity(0.5))
             }
             if let badge = vendor.iabBadge {
                 Text(badge)
                     .font(.caption2)
-                    .foregroundColor(theme.text.opacity(0.5))
+                    .foregroundColor(frameText ?? theme.text.opacity(0.5))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(theme.text.opacity(0.08))
+                    // In a frame, no tinted background: the frame colour holds 4.5:1 on the frame only.
+                    .background(frameText == nil ? theme.text.opacity(0.08) : Color.clear)
                     .cornerRadius(4)
             }
         }

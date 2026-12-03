@@ -239,5 +239,8 @@ struct StackRow: View {
             }
         }
         .padding(.horizontal, 16)
+        // FRONT-1540 — 4 pt au-dessus et au-dessous de la ligne : l'interrupteur ne touche plus le trait du
+        // dessus, et le trait tombe à 8 pt de chaque ligne. Android en met 8 (`StackRow.kt`).
+        .padding(.vertical, 4)
     }
 }

@@ -37,6 +37,11 @@ struct ConsentToggle: View {
     /// purposes screen, so this is infrastructure-only parity.
     var isDisabled: Bool = false
 
+    /// FRONT-1615 : l'écart entre un interrupteur et le libellé qui le suit, sur une ligne des écrans de
+    /// détail. C'est le `--spacing-sm` du web (5 px), où l'interrupteur précède son libellé depuis
+    /// FRONT-1612 (RGAA 11.4). Même valeur que `ToggleLabelGap` sur Android.
+    static let labelGap: CGFloat = 5
+
     @Environment(\.cmpResolvedTheme) private var theme
     /// FRONT-1335 volet 4 — `.offset(x:)` de SwiftUI est ABSOLU : il ne se miroite pas, à
     /// l'inverse de `Modifier.offset` côté Compose, dont le bytecode construit son

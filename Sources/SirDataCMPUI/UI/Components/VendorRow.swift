@@ -71,8 +71,15 @@ struct VendorRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Collapsed row: name [badge] .......... toggle
-            HStack(alignment: .center) {
+            // Collapsed row: toggle name [badge]
+            // FRONT-1615 : l'interrupteur précède le nom, comme sur le web (FRONT-1612).
+            HStack(alignment: .center, spacing: ConsentToggle.labelGap) {
+                // T-V04: SP-only vendors have no combined toggle.
+                if !entry.spOnly, let combinedIntent = entry.combinedIntent {
+                    ConsentToggle(state: toggles.row[ToggleKey.partnerRow(entry.id)] ?? ToggleState.off,
+                                  onToggleChange: { _ in send(combinedIntent) },
+                                  accessibilityName: entry.name)
+                }
                 HStack(spacing: 8) {
                     Text(entry.name)
                         .font(.body)
@@ -91,13 +98,6 @@ struct VendorRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture { send(.toggleExpand(entry.id)) }
-
-                // T-V04: SP-only vendors have no combined toggle.
-                if !entry.spOnly, let combinedIntent = entry.combinedIntent {
-                    ConsentToggle(state: toggles.row[ToggleKey.partnerRow(entry.id)] ?? ToggleState.off,
-                                  onToggleChange: { _ in send(combinedIntent) },
-                                  accessibilityName: entry.name)
-                }
             }
 
             if isExpanded {
@@ -168,16 +168,17 @@ struct VendorRow: View {
                section.label.contains("<vendorName/>") {
                 renderNonTcfLabel(section, vendorName: vendorName, vendorPolicyUrl: vendorPolicyUrl)
             } else {
-                HStack {
-                    Text(section.label)
-                        .font(.subheadline)
-                        .foregroundColor(theme.text)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                // FRONT-1615 : l'interrupteur précède la phrase de la sous-ligne, comme sur le web (FRONT-1612).
+                HStack(spacing: ConsentToggle.labelGap) {
                     if section.showToggle, let toggleIntent = section.toggleIntent {
                         ConsentToggle(state: toggles.row[section.stateKey] ?? ToggleState.off,
                                       onToggleChange: { _ in send(toggleIntent) },
                                       accessibilityName: section.label)
                     }
+                    Text(section.label)
+                        .font(.subheadline)
+                        .foregroundColor(theme.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             if !section.purposes.isEmpty {
@@ -208,7 +209,15 @@ struct VendorRow: View {
     /// Includes a ConsentToggle when `section.showToggle` is true (FRONT-1261 fix).
     @ViewBuilder
     private func renderNonTcfLabel(_ section: VendorPurposeSectionData, vendorName: String, vendorPolicyUrl: String) -> some View {
-        HStack {
+        // FRONT-1615 : l'interrupteur précède la phrase, comme sur le web (FRONT-1612).
+        HStack(spacing: ConsentToggle.labelGap) {
+            if section.showToggle, let toggleIntent = section.toggleIntent {
+                // FRONT-1615 : VoiceOver lit la phrase comme elle s'affiche, le nom du partenaire à la
+                // place de la balise.
+                ConsentToggle(state: toggles.row[section.stateKey] ?? ToggleState.off,
+                              onToggleChange: { _ in send(toggleIntent) },
+                              accessibilityName: section.label.replacingOccurrences(of: "<vendorName/>", with: vendorName))
+            }
             if let url = URL(string: vendorPolicyUrl) {
                 let parts = section.label.components(separatedBy: "<vendorName/>")
                 if parts.count == 2 {
@@ -241,11 +250,6 @@ struct VendorRow: View {
                     .font(.subheadline)
                     .foregroundColor(theme.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if section.showToggle, let toggleIntent = section.toggleIntent {
-                ConsentToggle(state: toggles.row[section.stateKey] ?? ToggleState.off,
-                              onToggleChange: { _ in send(toggleIntent) },
-                              accessibilityName: section.label)
             }
         }
     }

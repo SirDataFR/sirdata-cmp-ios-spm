@@ -73,7 +73,9 @@ struct PurposeVendorList: View {
                            expandKey: consentExpandKey,
                            toggleState: hasConsentToggle ? consentToggleState : "",
                            toggleIntent: hasConsentToggle ? consentToggleIntent : nil,
-                           toggleAccessibilityName: "Consent",
+                           // FRONT-1615 : VoiceOver lit pour nom la phrase affichée à côté, comme le
+                           // web depuis FRONT-1576.
+                           toggleAccessibilityName: label,
                            toggleIdentifier: "cmp.row.\(baseId).consentToggle")
             }
 
@@ -100,7 +102,7 @@ struct PurposeVendorList: View {
                            expandKey: liExpandKey,
                            toggleState: hasLIToggle ? liToggleState : "",
                            toggleIntent: hasLIToggle ? liToggleIntent : nil,
-                           toggleAccessibilityName: "Legitimate Interest",
+                           toggleAccessibilityName: label,
                            toggleIdentifier: "cmp.row.\(baseId).liToggle")
             }
 
@@ -124,16 +126,22 @@ struct PurposeVendorList: View {
         count > 1 ? "\(baseKey)_plural" : baseKey
     }
 
-    /// Two-column header: content-hugging clickable (chevron + label) followed
-    /// by a gesture-less Spacer, then the fixed-width toggle. Mirrors the web
-    /// CMP RowBlockHeader layout and Android's Spacer(weight(1f)) — the space
-    /// between the label and the toggle is provably untappable.
+    /// FRONT-1615 (RGAA 11.4) : l'interrupteur, de largeur fixe, précède le libellé cliquable
+    /// (chevron + phrase), qui épouse son contenu ; un Spacer sans geste les suit, et le reste
+    /// de la ligne ne se touche pas. Parité web (`PurposeVendorsHeader`, FRONT-1612) et Android.
     @ViewBuilder
     private func headerLine(label: String, isExpandable: Bool, isExpanded: Bool,
                             expandKey: String, toggleState: String,
                             toggleIntent: ConsentIntent?, toggleAccessibilityName: String,
                             toggleIdentifier: String) -> some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: ConsentToggle.labelGap) {
+            if !toggleState.isEmpty, let toggleIntent {
+                ConsentToggle(state: toggleState, onToggleChange: { _ in send(toggleIntent) },
+                              accessibilityName: toggleAccessibilityName)
+                    .fixedSize()
+                    // Stable hook for UI tests / QA automation.
+                    .accessibilityIdentifier(toggleIdentifier)
+            }
             if isExpandable {
                 HStack(spacing: 4) {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
@@ -153,13 +161,6 @@ struct PurposeVendorList: View {
                     .font(.caption)
                     .foregroundColor(countColor)
                     .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if !toggleState.isEmpty, let toggleIntent {
-                ConsentToggle(state: toggleState, onToggleChange: { _ in send(toggleIntent) },
-                              accessibilityName: toggleAccessibilityName)
-                    .fixedSize()
-                    // Stable hook for UI tests / QA automation.
-                    .accessibilityIdentifier(toggleIdentifier)
             }
         }
     }

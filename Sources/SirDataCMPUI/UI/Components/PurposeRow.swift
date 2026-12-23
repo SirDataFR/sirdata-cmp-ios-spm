@@ -45,11 +45,18 @@ struct PurposeRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-                // Two-column deterministic layout: content-hugging clickable
-                // (chevron + name) followed by a genuine gesture-less Spacer,
-                // then the fixed-width toggle — the leftover row width is
-                // provably untappable (web/Android parity).
+            HStack(alignment: .center, spacing: ConsentToggle.labelGap) {
+                // FRONT-1615 (RGAA 11.4) : l'interrupteur, de largeur fixe, précède le libellé cliquable
+                // (chevron + nom), qui épouse son contenu ; un Spacer sans geste les suit, et le reste
+                // de la ligne ne se touche pas. Parité web (FRONT-1612) et Android ; VoiceOver lit la
+                // ligne dans cet ordre.
+                if let toggleIntent = model.toggleIntent, !model.hideMainToggle {
+                    ConsentToggle(state: toggles.row[model.id] ?? ToggleState.off,
+                                  onToggleChange: { _ in send(toggleIntent) },
+                                  accessibilityName: model.name)
+                        .fixedSize()
+                        .accessibilityIdentifier("cmp.row.\(model.id).toggle")
+                }
                 HStack(spacing: 4) {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(.caption2)
@@ -67,13 +74,6 @@ struct PurposeRow: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("cmp.row.\(model.id).expand")
                 Spacer(minLength: 0)
-                if let toggleIntent = model.toggleIntent, !model.hideMainToggle {
-                    ConsentToggle(state: toggles.row[model.id] ?? ToggleState.off,
-                                  onToggleChange: { _ in send(toggleIntent) },
-                                  accessibilityName: model.name)
-                        .fixedSize()
-                        .accessibilityIdentifier("cmp.row.\(model.id).toggle")
-                }
             }
 
             // R4.1 — the description's font, as on the web where the note inherits the row's size; closer
@@ -145,16 +145,20 @@ struct PurposeRow: View {
                         let hasConsentBasis = !consentToggleState.isEmpty
                         let hasLIBasis = !liToggleState.isEmpty
                         let showStdToggle = hasConsentBasis || hasLIBasis || model.hideMainToggle
-                        HStack(alignment: .center, spacing: 8) {
-                            Text(localizeText(model.standardPurposeIsLI ? "purposes.publisherLegitimateInterest" : "purposes.publisherConsent"))
-                                .font(.caption)
-                                .foregroundColor(frameText ?? theme.text.opacity(0.7))
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                        let publisherLabel = localizeText(model.standardPurposeIsLI ? "purposes.publisherLegitimateInterest" : "purposes.publisherConsent")
+                        // FRONT-1615 : l'interrupteur précède la phrase, comme sur le web (FRONT-1612).
+                        HStack(alignment: .center, spacing: ConsentToggle.labelGap) {
                             if showStdToggle, let stdIntent = model.standardPurposeToggleIntent {
                                 ConsentToggle(state: toggles.standard[model.id] ?? ToggleState.off,
                                               onToggleChange: { _ in send(stdIntent) },
-                                              accessibilityName: "\(model.name) — Publisher")
+                                              // FRONT-1615 : VoiceOver lit pour nom la phrase affichée à côté,
+                                              // comme le web depuis FRONT-1576.
+                                              accessibilityName: publisherLabel)
                             }
+                            Text(publisherLabel)
+                                .font(.caption)
+                                .foregroundColor(frameText ?? theme.text.opacity(0.7))
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .padding(.top, 8)
                     }

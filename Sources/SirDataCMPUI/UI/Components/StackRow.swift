@@ -29,13 +29,17 @@ struct StackNestedItemRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center, spacing: 12) {
-                // Two-column deterministic layout: content-hugging clickable
-                // (chevron + name) followed by a genuine gesture-less Spacer,
-                // then the fixed-width toggle. The leftover row width is
-                // provably untappable — matches the web CMP (RowBlockHeader:
-                // content-hugging <a>, justify-content: space-between) and
-                // Android (Spacer(weight(1f)) with no .clickable) exactly.
+            HStack(alignment: .center, spacing: ConsentToggle.labelGap) {
+                // FRONT-1615 (RGAA 11.4) : l'interrupteur, de largeur fixe, précède le libellé cliquable
+                // (chevron + nom), qui épouse son contenu ; un Spacer sans geste les suit, et le reste
+                // de la ligne ne se touche pas. Parité web (`.mtiMainSwitch`, FRONT-1612) et Android.
+                if let toggleIntent = model.toggleIntent {
+                    ConsentToggle(state: toggles.row[model.id] ?? ToggleState.off,
+                                  onToggleChange: { _ in send(toggleIntent) },
+                                  accessibilityName: model.name)
+                        .fixedSize()
+                        .accessibilityIdentifier("cmp.row.\(model.id).toggle")
+                }
                 HStack(spacing: 4) {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(.caption2)
@@ -52,13 +56,6 @@ struct StackNestedItemRow: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("cmp.row.\(model.id).expand")
                 Spacer(minLength: 0)
-                if let toggleIntent = model.toggleIntent {
-                    ConsentToggle(state: toggles.row[model.id] ?? ToggleState.off,
-                                  onToggleChange: { _ in send(toggleIntent) },
-                                  accessibilityName: model.name)
-                        .fixedSize()
-                        .accessibilityIdentifier("cmp.row.\(model.id).toggle")
-                }
             }
             if isExpanded, !model.description.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -150,8 +147,13 @@ struct StackRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-                // Two-column deterministic layout — see StackNestedItemRow.
+            HStack(alignment: .center, spacing: ConsentToggle.labelGap) {
+                // L'interrupteur en tête : voir StackNestedItemRow (FRONT-1615).
+                ConsentToggle(state: toggles.row[model.id] ?? ToggleState.off,
+                              onToggleChange: { _ in send(model.toggleIntent) },
+                              accessibilityName: model.name)
+                    .fixedSize()
+                    .accessibilityIdentifier("cmp.row.\(model.id).toggle")
                 HStack(spacing: 4) {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(.caption2)
@@ -168,11 +170,6 @@ struct StackRow: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("cmp.row.\(model.id).expand")
                 Spacer(minLength: 0)
-                ConsentToggle(state: toggles.row[model.id] ?? ToggleState.off,
-                              onToggleChange: { _ in send(model.toggleIntent) },
-                              accessibilityName: model.name)
-                    .fixedSize()
-                    .accessibilityIdentifier("cmp.row.\(model.id).toggle")
             }
 
             if isExpanded {

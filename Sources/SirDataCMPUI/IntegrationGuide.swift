@@ -11,7 +11,7 @@
  * ### Swift Package Manager
  * Add the following to your `Package.swift`:
  * ```swift
- * .package(url: "https://github.com/SirDataFR/sirdata-cmp-ios-spm", from: "2.2.0")
+ * .package(url: "https://github.com/SirDataFR/sirdata-cmp-ios-spm", from: "2.3.0")
  * ```
  *
  * ### CocoaPods
@@ -21,7 +21,7 @@
  * source 'https://github.com/SirDataFR/sirdata-cmp-ios-spm.git'
  * source 'https://cdn.cocoapods.org/'
  *
- * pod 'SirdataCMP', '~> 2.2'
+ * pod 'SirdataCMP', '~> 2.3'
  * ```
  *
  * ## Integration Steps
